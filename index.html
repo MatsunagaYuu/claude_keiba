@@ -192,6 +192,12 @@ body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #
 .mochi-block .name { text-align: left; }
 .mochi-time { font-weight: 700; font-variant-numeric: tabular-nums; }
 .mochi-none td { color: #aaa; }
+/* 馬場差別成績 */
+.baba-block td.baba-cell { font-variant-numeric: tabular-nums; }
+.baba-block .baba-none { color: #bbb; }
+.baba-block .baba-n { color: #888; font-size: 10px; }
+.baba-block th.tough, .baba-block td.tough { background: #fff3e0; }
+.baba-block .baba-head-sort select { padding: 3px 6px; font-size: 12px; border: 1px solid #ccc; border-radius: 4px; font-weight: 400; }
 
 /* レース傾向タブ */
 .trend-card { background: #fff; border-radius: 8px; margin-bottom: 8px; padding: 10px 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
@@ -359,7 +365,9 @@ const H = { RANK:0, GATE:1, NUM:2, NAME:3, AGE:4, WEIGHT:5, JOCKEY:6, TIME:7, MA
 
 // 出馬表用インデックス
 const SR = { ID:0, VENUE:1, RACENUM:2, CLASS:3, SURFACE:4, DIST:5, HORSES:6, RACE_NAME:7 };
-const SH = { GATE:0, NUM:1, NAME:2, AGE:3, WEIGHT:4, JOCKEY:5, PAST:6 };
+const SH = { GATE:0, NUM:1, NAME:2, AGE:3, WEIGHT:4, JOCKEY:5, PAST:6, RECENT:7 };
+// 馬場差別成績用の直近10走（build_shutuba_data.js の recentRuns。2026-12-15以前の出馬表JSONには無い）
+const RR = { DATE:0, SURFACE:1, BABA:2, IDX:3, RANK:4, REF:5 };
 const SP = { DATE:0, VENUE:1, DIST:2, SURFACE:3, COND:4, RANK:5, TOTAL:6, ABILITY:7, BABA_SPEED:8, TIME:9, LAST3F:10, RACE_ID:11, PASSING:12, REF:13, JOCKEY:14, WEIGHT:15, GATE:16, POP:17, REF_HORSE:18, MARGIN:19, CLASS:20, GRADE:21, RACE_NAME:22 };
 
 // クラス表示の正規化。JRAは 新馬/未勝利/1勝/2勝/3勝/OP/OP(L)/G1-G3 に、
@@ -461,6 +469,8 @@ let shutubaFilterMode = 'AND';        // 'AND' | 'OR'
 let shutubaMochiDist = '';
 // 持ちタイムの対象会場。null ならそのレースの開催場、'' なら全会場（レース切替時にリセット）
 let shutubaMochiVenue = null;
+// 馬場差別成績の並び順 'num' | 'slow' | 'tough'（レース切替時にリセット）
+let shutubaBabaSort = 'num';
 // 能力上位ハイライトの表示（ユーザーの好みなのでレース切替でもリセットしない）
 let shutubaShowTop = true;
 // 能力上位の判定で、平均の閾値を「最高の閾値 − この値」より下げない。
@@ -1032,6 +1042,7 @@ function renderShutuba() {
       html += `</table></div>`;
       // 持ちタイムは本表に列を足さず下部に別ブロックで出す（横幅を広げないため）
       html += buildMochiBlock(race);
+      html += buildBabaBlock(race);
       html += `</div></div>`;
     }
   }
@@ -1046,6 +1057,7 @@ function resetShutubaSortFilter() {
   shutubaFilterMode = 'AND';
   shutubaMochiDist = '';
   shutubaMochiVenue = null;
+  shutubaBabaSort = 'num';
 }
 
 function selectShutubaVenue(venue) {
@@ -1279,6 +1291,92 @@ function onMochiDistInput(val) {
   }
   const body = document.getElementById('mochi-body');
   if (body) body.innerHTML = buildMochiBody(race);
+}
+
+// === 馬場差別成績 ===
+// 区分は過去走カードの馬場差ラベル（build_shutuba_data.js の babaLabel）と同じ境界。
+// 極速/極遅は10走だと標本が薄いので速/遅にまとめる。tough=時計のかかる側
+const BABA_BUCKETS = [
+  { label: '速',     test: v => v <= -1.0 },
+  { label: 'やや速', test: v => v > -1.0 && v <= -0.5 },
+  { label: '標準',   test: v => v > -0.5 && v < 0.5 },
+  { label: 'やや遅', test: v => v >= 0.5 && v < 1.0, tough: true },
+  { label: '遅',     test: v => v >= 1.0, tough: true },
+];
+
+// 直近10走のうちレースと同じ路面の走を馬場差で区分し、区分ごとの平均・最高を返す。
+// 参考(馬場差なし)・馬場差不明・指数なしの走は区分できないので除外する
+function babaBucketStats(h, surface) {
+  const vals = BABA_BUCKETS.map(() => []);
+  const tough = [];
+  for (const r of (h[SH.RECENT] || [])) {
+    if (r[RR.SURFACE] !== surface || r[RR.REF]) continue;
+    if (r[RR.BABA] === null || r[RR.BABA] === undefined || !r[RR.IDX]) continue;
+    const i = BABA_BUCKETS.findIndex(b => b.test(r[RR.BABA]));
+    if (i < 0) continue;
+    vals[i].push(r[RR.IDX]);
+    if (BABA_BUCKETS[i].tough) tough.push(r[RR.IDX]);
+  }
+  const sum = a => (a.length ? { avg: avgOf(a), max: Math.max(...a), n: a.length } : null);
+  return { buckets: vals.map(sum), tough: sum(tough) };
+}
+
+function buildBabaBlock(race) {
+  const surface = race[SR.SURFACE];
+  let html = `<div class="mochi-block baba-block">`;
+  html += `<div class="mochi-head">馬場差別成績`;
+  html += `<span class="mochi-cond baba-head-sort">並び順 <select onchange="setShutubaBabaSort(this.value)">`;
+  for (const [v, l] of [['num', '馬番'], ['slow', '遅の平均↓'], ['tough', 'やや遅以上の平均↓']]) {
+    html += `<option value="${v}"${shutubaBabaSort === v ? ' selected' : ''}>${l}</option>`;
+  }
+  html += `</select></span>`;
+  html += `<span class="mochi-note">直近10走のうち${esc(surface)}の走。平均/最高(走数)。指数は能力（NARは総合）</span>`;
+  html += `</div><div id="baba-body">${buildBabaBody(race)}</div></div>`;
+  return html;
+}
+
+function buildBabaBody(race) {
+  const horses = race[SR.HORSES] || [];
+  if (!horses.some(h => Array.isArray(h[SH.RECENT]))) {
+    return `<div class="no-results" style="padding:16px">データなし（この日の出馬表は直近10走データ追加前に作成）</div>`;
+  }
+  const surface = race[SR.SURFACE];
+  const rows = horses.map(h => ({ h, st: babaBucketStats(h, surface) }));
+  const key = r => shutubaBabaSort === 'slow' ? r.st.buckets[4] : shutubaBabaSort === 'tough' ? r.st.tough : null;
+  rows.sort((a, b) => {
+    const ka = key(a), kb = key(b);
+    if (ka || kb) {
+      if (!ka) return 1;           // 実績なしは末尾
+      if (!kb) return -1;
+      if (kb.avg !== ka.avg) return kb.avg - ka.avg;
+    }
+    return (parseInt(a.h[SH.NUM]) || 0) - (parseInt(b.h[SH.NUM]) || 0);
+  });
+
+  let html = `<div class="table-wrap"><table><tr><th>番</th><th>馬名</th>`;
+  for (const b of BABA_BUCKETS) html += `<th${b.tough ? ' class="tough"' : ''}>${b.label}</th>`;
+  html += `</tr>`;
+  for (const { h, st } of rows) {
+    html += `<tr><td>${esc(h[SH.NUM])}</td>`;
+    html += `<td class="name"><span class="horse-link" onclick="showHorseDetail(${jsArg(h[SH.NAME])})">${esc(h[SH.NAME])}</span></td>`;
+    st.buckets.forEach((s, i) => {
+      const cls = `baba-cell${BABA_BUCKETS[i].tough ? ' tough' : ''}`;
+      if (!s) { html += `<td class="${cls}"><span class="baba-none">なし</span></td>`; return; }
+      html += `<td class="${cls}"><span class="idx ${idxClass(s.avg)}">${s.avg.toFixed(0)}</span>/`
+        + `<span class="${idxClass(s.max)}">${s.max}</span><span class="baba-n">(${s.n})</span></td>`;
+    });
+    html += `</tr>`;
+  }
+  html += `</table></div>`;
+  html += `<div class="mochi-note" style="margin-top:4px">区分: 速≤-1.0 / やや速 -1.0〜-0.5 / 標準 ±0.5未満 / やや遅 +0.5〜+1.0 / 遅≥+1.0（秒）。参考走は除外</div>`;
+  return html;
+}
+
+function setShutubaBabaSort(v) {
+  shutubaBabaSort = v;
+  const race = shutubaData.find(r => r[SR.ID] === selectedShutubaRace);
+  const body = document.getElementById('baba-body');
+  if (race && body) body.innerHTML = buildBabaBody(race);
 }
 
 function buildPastRaces(pastRaces) {
