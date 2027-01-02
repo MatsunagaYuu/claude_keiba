@@ -97,6 +97,8 @@ body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #
 .horse-detail-name { font-size: 16px; font-weight: 700; }
 .horse-detail-stats { font-size: 12px; color: #555; }
 .horse-detail-body { padding: 8px; }
+.same-name { padding: 10px 4px 6px; font-weight: 700; font-size: 13px; }
+.same-name span { margin-left: 8px; font-weight: 400; font-size: 12px; color: #555; }
 
 /* 過去走カード */
 .past-races { display: inline-flex; gap: 3px; vertical-align: middle; }
@@ -107,8 +109,10 @@ body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #
 .stat-value { font-weight: bold; color: #2c5aa0; }
 .past-race {
   display: flex; flex-direction: column; align-items: center; font-size: 9px; line-height: 1.4;
-  border: 1px solid #e0e0e0; border-radius: 3px; padding: 2px 4px; min-width: 90px;
+  border: 1px solid #e0e0e0; border-radius: 3px; padding: 2px 4px;
+  box-sizing: border-box; width: 14em; flex: none;  /* 横幅は全カード共通。入りきらない行は…で省略 */
 }
+.past-race > div { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .past-race .pr-rank-win { font-size: 9px; color: #c62828; }
 .past-race .pr-ref-horse { color: #1a5c2a; white-space: nowrap; }
 .past-race .pr-idx { font-weight: 700; font-size: 11px; }
@@ -118,6 +122,22 @@ body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #
 .past-race .pr-time { color: #555; white-space: nowrap; }
 .past-race a.pr-link { color: #1a5c2a; text-decoration: underline; cursor: pointer; }
 .past-race a.pr-link:active { color: #0d3015; }
+
+/* 結果ページの「このレース以降」。右端まで動かしても馬が分かるよう馬名を左に固定する */
+.with-after tr { background: #fff; }
+.with-after .name { position: sticky; left: 0; z-index: 1; }
+.with-after td.name { background: inherit; }
+.horse-table .after { text-align: left; }
+.after .past-race { background: #fff; }
+.after .past-race.this-race { border: 3px solid #1a5c2a; }
+.after .past-race.good { background: #ffe9c7; border-color: #e0a95a; }
+.past-race .pr-top .pr-rank, .past-race .pr-top .pr-rank-win { font-size: 11px; font-weight: 700; }
+.after-sum { padding: 8px 12px; font-size: 12px; background: #fff8e6; border-bottom: 1px solid #f0e2b8; }
+.after-sum b { font-size: 14px; }
+.after-sum button {
+  margin-left: 8px; padding: 4px 10px; font-size: 12px; color: #1a5c2a;
+  background: #fff; border: 1px solid #1a5c2a; border-radius: 4px; cursor: pointer;
+}
 
 /* 出馬表メニュー */
 .venue-group {
@@ -264,7 +284,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #
   .mochi-block { padding: 6px 8px 8px; }
   .mochi-block table, .trend-table { font-size: 11px; }
   .mochi-block th, .mochi-block td, .trend-table th, .trend-table td { padding: 3px 4px; }
-  .past-race { min-width: 82px; font-size: 8px; padding: 2px 3px; }
+  .past-race { font-size: 8px; padding: 2px 3px; }
   .past-race .pr-idx { font-size: 10px; }
   .horse-detail-header { padding: 8px 10px; gap: 8px; }
   .horse-detail-name { font-size: 14px; }
@@ -403,6 +423,9 @@ function isConditionName(name) {
   return stripped === '';
 }
 
+// レース名の「第62回」は表示しない（データには残っている）
+function stripRaceCount(name) { return (name || '').replace(/^第[0-9０-９]+回\s*/, ''); }
+
 // cls を渡すと、クラス表示と同じ文字列になる場合は空を返す（重複表示の防止）。
 // 旧形式の出馬表CSVはクラス欄にレース名が入っており、結果未確定で補完もできないと
 // クラスとレース名が同じ値になるため。
@@ -410,7 +433,7 @@ function raceNameLabel(name, cls) {
   if (!name) return '';
   // NARのレース名はクラスや格を含む（「〜特別(B1)」「北斗盃〔H3〕 重賞」）。
   // クラスは別途表示するので接尾辞を落として固有名だけにする
-  name = name
+  name = stripRaceCount(name)
     .replace(/〔H\d〕/g, '')
     .replace(/\((?:[ABC][1-4])+\)/g, '')
     .replace(/\([23]歳\)/g, '')
@@ -425,9 +448,13 @@ function raceNameLabel(name, cls) {
   return name;
 }
 
-// OP以上か判定する。過去走カードでは条件戦のレース名（協賛レース名など）は
-// 格が読み取れず情報量がないため、OP以上でだけレース名を出す。
-// 逆に「G2」だけではどのレースか分からないので、そこは名前が要る。
+// JRAのレースか（レースIDの5〜6桁目が会場コード。JRAは01〜10、地方は30以降）
+function isJraRace(raceId) {
+  return /^\d{4}(0[1-9]|10)/.test(raceId || '');
+}
+
+// OP以上か判定する。過去走カードでは、JRAの特別競走は全てレース名を出すが、
+// 地方の条件戦は協賛レース名が多く情報量がないため、OP以上でだけ出す。
 function isOpenOrAbove(label) {
   return /^(障害)?(OP(\(L\))?|G[123]|Jpn[123]|重賞)$/.test(label || '');
 }
@@ -453,6 +480,8 @@ let metaData = [];
 let currentYear = '';
 let currentGeneration = '';
 let currentTab = 'result';
+let currentRace = null;   // 結果タブで1レースだけを表示しているときのレースID
+let currentHorse = null;  // 馬詳細を表示しているときの馬名
 
 // 出馬表用
 let shutubaMeta = [];
@@ -515,6 +544,7 @@ function jstToday() {
 }
 
 // === タブ切り替え ===
+// 読み込みを伴うタブは、描画が終わると解決する Promise を返す（戻る操作の復元で待つため）
 function switchTab(tab) {
   currentTab = tab;
   document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -529,7 +559,7 @@ function switchTab(tab) {
   const statsEl = document.getElementById('stats');
 
   if (tab === 'result') {
-    if (currentYear) {
+    if (currentYear || currentGeneration) {
       applyFilters();
     } else {
       statsEl.textContent = '';
@@ -539,12 +569,12 @@ function switchTab(tab) {
     if (shutubaMeta.length === 0) {
       statsEl.textContent = '';
       list.innerHTML = '<div class="loading">出馬表データを読み込み中...</div>';
-      loadShutubaMeta();
+      return loadShutubaMeta();
     } else {
       renderShutuba();
     }
   } else if (tab === 'trend') {
-    initTrendTab();
+    return initTrendTab();
   }
 }
 
@@ -611,9 +641,68 @@ async function loadYear(year) {
   return data;
 }
 
-async function loadAllYears() {
-  const promises = metaData.map(m => loadYear(m.year));
-  await Promise.all(promises);
+// === 1頭の成績 ===
+// 過去年は馬ごとに分けた horses/0〜255.json（scripts/build_horse_data.js）から、その馬の1ファイルだけを読む。
+// ファイルに入っている年（through）より後は data_YYYY.json から探す。
+const HORSE_SHARDS = 256;
+const horseShardCache = {};
+
+// 馬名 → ファイル番号（FNV-1a）。build_horse_data.js の shardOf と同じ計算にすること
+function horseShard(name) {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(name)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return h % HORSE_SHARDS;
+}
+
+async function loadHorseShard(name) {
+  const i = horseShard(name);
+  if (!horseShardCache[i]) {
+    const res = await fetch(`horses/${i}.json`);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    horseShardCache[i] = await res.json();
+  }
+  return horseShardCache[i];
+}
+
+// 戻り値: [{ race, horse }]（日付順）。列の並びは年別データと同じ（R / H で引ける）
+async function loadHorseRuns(name) {
+  const results = [];
+  let through = '';
+  try {
+    const shard = await loadHorseShard(name);
+    for (const row of (Object.hasOwn(shard.horses, name) ? shard.horses[name] : [])) {
+      const race = [], horse = [];
+      shard.race.forEach((col, i) => { race[col] = row[i]; });
+      shard.horse.forEach((col, i) => { horse[col] = row[shard.race.length + i]; });
+      horse[H.NAME] = name;
+      results.push({ race, horse });
+    }
+    through = shard.through;
+  } catch (e) {
+    // 馬別データを読めなければ、年別データを全部読んで探す（遅いが結果は同じ）
+    console.warn('馬別データを読めません:', e.message);
+    results.length = 0;
+  }
+  const years = metaData.map(m => m.year).filter(y => y > through);
+  for (const races of await Promise.all(years.map(loadYear))) {
+    for (const race of races) {
+      const horse = race[R.HORSES].find(h => h[H.NAME] === name);
+      if (horse) results.push({ race, horse });
+    }
+  }
+  return results.sort((a, b) => (a.race[R.DATE] || String(a.race[R.YEAR])).localeCompare(b.race[R.DATE] || String(b.race[R.YEAR])));
+}
+
+// 同じ名前の別の馬を、生まれ年（出走年−馬齢）で分ける。生まれ年の新しい順
+function splitByBirth(results) {
+  const byBirth = new Map();
+  for (const r of results) {
+    const age = parseInt(String(r.horse[H.AGE] || '').replace(/\D/g, ''));
+    const birth = age ? parseInt(r.race[R.YEAR]) - age : 0;
+    if (!byBirth.has(birth)) byBirth.set(birth, []);
+    byBirth.get(birth).push(r);
+  }
+  return [...byBirth].sort((a, b) => b[0] - a[0]);
 }
 
 async function onYearChange() {
@@ -651,6 +740,20 @@ async function onYearChange() {
   }
 }
 
+// 世代（生年）の2歳戦・3歳戦を日付の新しい順に集める
+async function loadGeneration(gen) {
+  const yr2 = String(parseInt(gen) + 2);
+  const yr3 = String(parseInt(gen) + 3);
+  const availYears = new Set(metaData.map(m => m.year));
+  const [data2, data3] = await Promise.all([
+    availYears.has(yr2) ? loadYear(yr2) : Promise.resolve([]),
+    availYears.has(yr3) ? loadYear(yr3) : Promise.resolve([]),
+  ]);
+  const races2 = data2.filter(r => r[R.CLASS].startsWith('2歳'));
+  const races3 = data3.filter(r => r[R.CLASS].startsWith('3歳'));
+  return [...races3, ...races2].sort((a, b) => (b[R.DATE] || '').localeCompare(a[R.DATE] || ''));
+}
+
 async function onGenerationChange() {
   const gen = document.getElementById('generation-filter').value;
   const list = document.getElementById('race-list');
@@ -675,17 +778,7 @@ async function onGenerationChange() {
   statsEl.textContent = '';
 
   try {
-    const yr2 = String(parseInt(gen) + 2);
-    const yr3 = String(parseInt(gen) + 3);
-    const availYears = new Set(metaData.map(m => m.year));
-    const [data2, data3] = await Promise.all([
-      availYears.has(yr2) ? loadYear(yr2) : Promise.resolve([]),
-      availYears.has(yr3) ? loadYear(yr3) : Promise.resolve([]),
-    ]);
-    const races2 = data2.filter(r => r[R.CLASS].startsWith('2歳'));
-    const races3 = data3.filter(r => r[R.CLASS].startsWith('3歳'));
-    allRaces = [...races3, ...races2];
-    allRaces.sort((a, b) => (b[R.DATE] || '').localeCompare(a[R.DATE] || ''));
+    allRaces = await loadGeneration(gen);
     buildSubFilters();
     applyFilters();
   } catch (e) {
@@ -697,6 +790,7 @@ async function onGenerationChange() {
 }
 
 function applyFilters() {
+  currentRace = null;
   const horseName = document.getElementById('horse-search').value.trim();
   const idxMin = parseInt(document.getElementById('idx-min').value) || 0;
   const venue = document.getElementById('venue-filter').value;
@@ -777,7 +871,7 @@ function render(horseName, idxMin) {
     const id = race[R.ID];
     html += `<div class="race-card" id="race-${esc(id)}">`;
     html += `<div class="race-header" onclick="toggle(${jsArg(id)})">`;
-    const raceName = race[R.RACE_NAME] || '';
+    const raceName = stripRaceCount(race[R.RACE_NAME]);
     const raceGrade = race[R.GRADE] || '';
     html += `<div><div class="race-title">${esc(race[R.VENUE])} ${esc(race[R.SURFACE])}${esc(race[R.DIST])}m ${esc(race[R.CLASS])}${raceName ? ' ' + esc(raceName) : ''}${gradeBadge(raceGrade, race[R.CLASS])}</div>`;
     const d = race[R.DATE];
@@ -792,8 +886,8 @@ function render(horseName, idxMin) {
     html += `<div class="race-meta">${dateLink} ${rNum} ${esc(race[R.SURFACE])} ${esc(race[R.COND])}${bSpeed ? '/' + babaLink : ''} ${esc(race[R.WEATHER])}</div></div>`;
     html += `<span class="race-arrow">&#9654;</span></div>`;
 
-    html += `<div class="race-body"><div class="table-wrap"><table class="horse-table">`;
-    html += `<tr><th>着</th><th>枠</th><th>番</th><th>馬名</th><th>斤量</th><th>騎手</th><th>タイム</th><th>上り</th><th>通過</th><th>総合</th><th>上り指</th><th>能力</th></tr>`;
+    html += `<div class="race-body"><div class="after-sum" hidden></div><div class="table-wrap"><table class="horse-table with-after">`;
+    html += `<tr><th>着</th><th>枠</th><th>番</th><th class="name">馬名</th><th>斤量</th><th>騎手</th><th>人気</th><th>タイム</th><th>上り</th><th>通過</th><th>総合</th><th>上り指</th><th>能力</th><th class="after">このレース以降</th></tr>`;
 
     for (const h of race[R.HORSES]) {
       const isHighlight = (horseName && h[H.NAME].includes(horseName)) ||
@@ -806,12 +900,14 @@ function render(horseName, idxMin) {
       html += `<td class="name"><span class="horse-link" onclick="showHorseDetail(${jsArg(h[H.NAME])})">${esc(h[H.NAME])}</span></td>`;
       html += `<td>${esc(h[H.WEIGHT])}</td>`;
       html += `<td>${esc(h[H.JOCKEY])}</td>`;
+      html += `<td>${esc(h[H.POP] || '-')}</td>`;
       html += `<td>${esc(h[H.TIME])}</td>`;
       html += `<td>${esc(h[H.LAST3F])}</td>`;
       html += `<td>${esc(h[H.PASSING])}</td>`;
       html += `<td class="idx ${idxClass(h[H.TOTAL])}">${esc(h[H.TOTAL])}</td>`;
       html += `<td class="idx">${esc(h[H.LAST3F_IDX])}</td>`;
       html += `<td class="idx ${idxClass(h[H.ABILITY])}">${esc(h[H.ABILITY])}</td>`;
+      html += `<td class="after"></td>`;  // 中身は開いたときに showAfterRuns が入れる
       html += `</tr>`;
     }
 
@@ -826,7 +922,114 @@ function render(horseName, idxMin) {
 }
 
 function toggle(id) {
-  document.getElementById('race-' + id).classList.toggle('open');
+  const open = document.getElementById('race-' + id).classList.toggle('open');
+  if (open) showAfterRuns(id);
+}
+
+// === 結果ページの「このレース以降」 ===
+// 出走した各馬の、そのレースより後の成績を年別データから探してカードで並べる。
+// 専用のデータは持たない（配信ファイルを増やさないため）。次走の9割以上は翌年までにあるので、
+// 翌年分までを自動で読み、その先はボタンを押したときだけ読む。
+const DNS = /^(取|除)/;  // 出走取消・競走除外（走っていない）
+
+// 同名の別馬を分けるための生年。性齢が無ければ null（判定しない）
+function birthYearOf(race, h) {
+  const age = parseInt(String(h[H.AGE] || '').replace(/[^0-9]/g, ''), 10);
+  return age ? parseInt(race[R.YEAR], 10) - age : null;
+}
+
+// 馬名 → そのレースより後の出走（新しい順）。years のうち読み込み済みの年だけを見る
+function findAfterRuns(race, years) {
+  const found = new Map(race[R.HORSES].map(h => [h[H.NAME], { birth: birthYearOf(race, h), runs: [], seen: new Set() }]));
+  for (const y of years) {
+    for (const r of yearCache[y] || []) {
+      if (!r[R.DATE] || r[R.DATE] <= race[R.DATE]) continue;
+      for (const h of r[R.HORSES]) {
+        const f = found.get(h[H.NAME]);
+        if (!f || DNS.test(h[H.RANK])) continue;
+        const birth = birthYearOf(r, h);
+        if (f.birth && birth && f.birth !== birth) continue;
+        const key = r[R.DATE] + r[R.VENUE];  // 同じレースが2つのIDで入っている場合の対策
+        if (f.seen.has(key)) continue;
+        f.seen.add(key);
+        f.runs.push({ race: r, horse: h });
+      }
+    }
+  }
+  for (const f of found.values()) f.runs.sort((a, b) => b.race[R.DATE].localeCompare(a.race[R.DATE]));
+  return found;
+}
+
+function afterCard(race, h, cls) {
+  const p = [];
+  p[SP.DATE] = race[R.DATE]; p[SP.VENUE] = race[R.VENUE]; p[SP.DIST] = race[R.DIST];
+  p[SP.SURFACE] = race[R.SURFACE]; p[SP.COND] = race[R.COND]; p[SP.BABA_SPEED] = race[R.BABA_SPEED];
+  p[SP.RACE_ID] = race[R.ID]; p[SP.CLASS] = race[R.CLASS]; p[SP.GRADE] = race[R.GRADE]; p[SP.RACE_NAME] = race[R.RACE_NAME];
+  p[SP.RANK] = h[H.RANK]; p[SP.TOTAL] = h[H.TOTAL]; p[SP.ABILITY] = h[H.ABILITY]; p[SP.REF] = h[H.REF];
+  p[SP.TIME] = h[H.TIME]; p[SP.LAST3F] = h[H.LAST3F]; p[SP.JOCKEY] = h[H.JOCKEY];
+  p[SP.WEIGHT] = h[H.WEIGHT]; p[SP.GATE] = h[H.NUM]; p[SP.POP] = h[H.POP];
+  return pastRaceCard(p, { compact: true, cls });
+}
+
+function renderAfterRuns(card, race, years, note) {
+  const found = findAfterRuns(race, years);
+  const cells = card.querySelectorAll('td.after');
+  let started = 0, ran = 0, win = 0, top3 = 0, up = 0;
+  race[R.HORSES].forEach((h, i) => {
+    const runs = found.get(h[H.NAME]).runs;
+    cells[i].innerHTML = '<div class="past-races">'
+      + runs.map(r => afterCard(r.race, r.horse, parseInt(r.horse[H.RANK]) <= 3 ? 'good' : '')).join('')
+      + afterCard(race, h, 'this-race') + '</div>';
+    if (DNS.test(h[H.RANK])) return;
+    started++;
+    if (!runs.length) return;
+    ran++;
+    const next = runs[runs.length - 1].horse;
+    const rank = parseInt(next[H.RANK]);
+    if (rank === 1) win++;
+    if (rank <= 3) top3++;
+    if (!h[H.REF] && !next[H.REF] && parseInt(next[H.ABILITY]) > parseInt(h[H.ABILITY])) up++;
+  });
+  // 地方は能力指数が無く、総合指数も会場間で比べられないため、指数上昇はJRAのレースだけで数える
+  const sum = card.querySelector('.after-sum');
+  sum.hidden = false;
+  sum.innerHTML = `その後: ${started}頭中<b>${ran}</b>頭が出走 ／ 次走で勝利<b>${win}</b>・3着内<b>${top3}</b>`
+    + (isJraRace(race[R.ID]) ? `・指数上昇<b>${up}</b>` : '') + (note || '');
+}
+
+async function showAfterRuns(raceId, allYears) {
+  const card = document.getElementById('race-' + raceId);
+  const year = raceId.substring(0, 4);
+  const race = (yearCache[year] || []).find(r => r[R.ID] === raceId);
+  if (!card || !race || (card.dataset.after && !allYears)) return;
+  card.dataset.after = allYears ? 'all' : '1';
+
+  const nextYear = String(parseInt(year) + 1);
+  const later = metaData.map(m => m.year).filter(y => y > year).sort();
+  const targets = allYears ? later : later.filter(y => y <= nextYear);
+  const years = [year];
+  let error = '';
+  let empty = 0;
+  for (const y of targets) {
+    if (!yearCache[y]) {
+      renderAfterRuns(card, race, years, ` <span>（${y}年を読み込み中…）</span>`);
+      try {
+        await loadYear(y);
+      } catch (e) {
+        error = ` <span>（${y}年を読み込めませんでした）</span>`;
+        break;
+      }
+      if (!card.isConnected) return;  // 読み込み中に一覧が描き直された
+    }
+    years.push(y);
+    // 全馬が2年続けて出走していなければ、それより先は読まない
+    const ranInYear = [...findAfterRuns(race, [y]).values()].some(f => f.runs.length);
+    empty = ranInYear ? 0 : empty + 1;
+    if (allYears && empty >= 2) break;
+  }
+  const more = error || (!allYears && later.some(y => y > nextYear));
+  renderAfterRuns(card, race, years, error
+    + (more ? `<button onclick="showAfterRuns(${jsArg(raceId)}, true)">さらに後の年も表示</button>` : ''));
 }
 
 function loadMore() {
@@ -1399,59 +1602,71 @@ function buildPastRaces(pastRaces) {
 
   // 左が最新（reverseしない）
   html += '<div class="past-races">';
-  for (const p of pastRaces) {
-    const ability = parseInt(p[SP.ABILITY] || p[SP.TOTAL]);  // NARは総合指数で代用
-    const cls = isNaN(ability) ? 'idx-low' : idxClass(ability);
-    const d = p[SP.DATE] || '';
-    const dateStr = d ? `${d.substring(2,4)}/${d.substring(4,6)}/${d.substring(6,8)}` : '';
-    const surfDisp = p[SP.SURFACE] === 'ダート' ? 'ダ' : (p[SP.SURFACE] || '').charAt(0);
-    const venue = (p[SP.VENUE] || '').substring(0, 2);
-    const baba = p[SP.BABA_SPEED] || '';
-    const time = p[SP.TIME] || '';
-    const last3f = p[SP.LAST3F] || '';
-    const raceId = p[SP.RACE_ID] || '';
-    const rank = p[SP.RANK] || '';
-
-    const isRef = !!p[SP.REF];
-    const isWin = rank === '1';
-    const jockey  = p[SP.JOCKEY]   || '';
-    const weight  = p[SP.WEIGHT]   || '';
-    const gate    = p[SP.GATE]     || '';
-    const pop     = p[SP.POP]      || '';
-    const refHorse = p[SP.REF_HORSE] || '';
-    const margin   = p[SP.MARGIN]   || '';
-    const passing  = p[SP.PASSING]  || '';
-
-    html += `<div class="past-race"${isRef ? ' style="opacity:0.45"' : ''}>`;
-    html += `<div class="pr-idx ${cls}">${isNaN(ability) ? '-' : ability}${isRef ? '*' : ''}</div>`;
-    html += `<div class="${isWin ? 'pr-rank-win' : 'pr-rank'}">${esc(rank)}着</div>`;
-    if (refHorse) {
-      html += `<div class="pr-ref-horse">${esc(refHorse)}(${esc(margin)})</div>`;
-    }
-    if (raceId && dateStr) {
-      html += `<div class="pr-info"><a class="pr-link" href="?race=${encodeURIComponent(raceId)}" target="_blank" onclick="event.stopPropagation()">${esc(dateStr)} ${esc(venue)}</a></div>`;
-    } else {
-      html += `<div class="pr-info">${esc(dateStr)} ${esc(venue)}</div>`;
-    }
-    const pCls = classLabel(p[SP.CLASS], p[SP.GRADE]);
-    const pName = isOpenOrAbove(pCls) ? raceNameLabel(p[SP.RACE_NAME], p[SP.CLASS]) : '';
-    if (pCls || pName) {
-      html += `<div class="pr-info">${esc(pCls)}${pName ? ` <span class="pr-rname">${esc(pName)}</span>` : ""}</div>`;
-    }
-    const pCond = p[SP.COND] || '';
-    // 日付＝レース結果（上の行）、馬場差＝その日の傾向。隣の日付リンクに合わせて別タブで開く
-    const babaLink = trendLinkHtml(p[SP.DATE], p[SP.VENUE], baba, true);
-    html += `<div class="pr-info">${esc(surfDisp)}${esc(p[SP.DIST])}${pCond ? ' ' + esc(pCond) : ''}${baba ? ' ' + babaLink : ''}</div>`;
-    html += `<div class="pr-time">${esc(time)}${last3f ? '(' + esc(last3f) + ')' : ''}</div>`;
-    if (jockey || weight || gate || pop) {
-      const jocParts = [jockey, weight ? weight : '', gate ? gate + '番' : '', pop ? pop + '人' : ''].filter(Boolean);
-      html += `<div class="pr-info">${esc(jocParts.join(" "))}</div>`;
-    }
-    if (passing) html += `<div class="pr-info">${esc(passing)}</div>`;
-    html += `</div>`;
-  }
+  for (const p of pastRaces) html += pastRaceCard(p);
   html += '</div>'; // .past-races
   html += '</div>'; // 外側コンテナ
+  return html;
+}
+
+// 過去走カード1枚。compact は結果ページ用で、着順を指数と同じ行に詰め、勝ち馬と通過順を省く
+function pastRaceCard(p, { compact = false, cls: extraCls = '' } = {}) {
+  let html = '';
+  const ability = parseInt(p[SP.ABILITY] || p[SP.TOTAL]);  // NARは総合指数で代用
+  const cls = isNaN(ability) ? 'idx-low' : idxClass(ability);
+  const d = p[SP.DATE] || '';
+  const dateStr = d ? `${d.substring(2,4)}/${d.substring(4,6)}/${d.substring(6,8)}` : '';
+  const surfDisp = p[SP.SURFACE] === 'ダート' ? 'ダ' : (p[SP.SURFACE] || '').charAt(0);
+  const venue = (p[SP.VENUE] || '').substring(0, 2);
+  const baba = p[SP.BABA_SPEED] || '';
+  const time = p[SP.TIME] || '';
+  const last3f = p[SP.LAST3F] || '';
+  const raceId = p[SP.RACE_ID] || '';
+  const rank = p[SP.RANK] || '';
+
+  const isRef = !!p[SP.REF];
+  const isWin = rank === '1';
+  const jockey  = p[SP.JOCKEY]   || '';
+  const weight  = p[SP.WEIGHT]   || '';
+  const gate    = p[SP.GATE]     || '';
+  const pop     = p[SP.POP]      || '';
+  const refHorse = p[SP.REF_HORSE] || '';
+  const margin   = p[SP.MARGIN]   || '';
+  const passing  = p[SP.PASSING]  || '';
+
+  html += `<div class="past-race${extraCls ? ' ' + extraCls : ''}"${isRef ? ' style="opacity:0.45"' : ''}>`;
+  const idxText = `${isNaN(ability) ? '-' : ability}${isRef ? '*' : ''}`;
+  const rankCls = isWin ? 'pr-rank-win' : 'pr-rank';
+  if (compact) {
+    const rankText = /^\d+$/.test(rank) ? rank + '着' : ({ 取: '取消', 除: '除外', 中: '中止', 失: '失格' }[rank] || rank);
+    html += `<div class="pr-top"><span class="pr-idx ${cls}">${idxText}</span> <span class="${rankCls}">${esc(rankText)}</span></div>`;
+  } else {
+    html += `<div class="pr-idx ${cls}">${idxText}</div>`;
+    html += `<div class="${rankCls}">${esc(rank)}着</div>`;
+  }
+  if (refHorse && !compact) {
+    html += `<div class="pr-ref-horse">${esc(refHorse)}(${esc(margin)})</div>`;
+  }
+  if (raceId && dateStr) {
+    html += `<div class="pr-info"><a class="pr-link" href="?race=${encodeURIComponent(raceId)}" target="_blank" onclick="event.stopPropagation()">${esc(dateStr)} ${esc(venue)}</a></div>`;
+  } else {
+    html += `<div class="pr-info">${esc(dateStr)} ${esc(venue)}</div>`;
+  }
+  const pCls = classLabel(p[SP.CLASS], p[SP.GRADE]);
+  const pName = isJraRace(raceId) || isOpenOrAbove(pCls) ? raceNameLabel(p[SP.RACE_NAME], p[SP.CLASS]) : '';
+  if (pCls || pName) {
+    html += `<div class="pr-info">${esc(pCls)}${pName ? ` <span class="pr-rname" title="${esc(pName)}">${esc(pName)}</span>` : ""}</div>`;
+  }
+  const pCond = p[SP.COND] || '';
+  // 日付＝レース結果（上の行）、馬場差＝その日の傾向。隣の日付リンクに合わせて別タブで開く
+  const babaLink = trendLinkHtml(p[SP.DATE], p[SP.VENUE], baba, true);
+  html += `<div class="pr-info">${esc(surfDisp)}${esc(p[SP.DIST])}${pCond ? ' ' + esc(pCond) : ''}${baba ? ' ' + babaLink : ''}</div>`;
+  html += `<div class="pr-time">${esc(time)}${last3f ? '(' + esc(last3f) + ')' : ''}</div>`;
+  if (jockey || weight || gate || pop) {
+    const jocParts = [jockey, weight ? weight : '', gate ? gate + '番' : '', pop ? pop + '人' : ''].filter(Boolean);
+    html += `<div class="pr-info">${esc(jocParts.join(" "))}</div>`;
+  }
+  if (passing && !compact) html += `<div class="pr-info">${esc(passing)}</div>`;
+  html += `</div>`;
   return html;
 }
 
@@ -1526,8 +1741,8 @@ function initTrendTab() {
     const cur = document.getElementById('date-filter').value;
     if (cur) dateEl.value = cur;
   }
-  if (dateEl.value) refreshTrend();
-  else document.getElementById('race-list').innerHTML = '<div class="loading">日付を選択してください</div>';
+  if (dateEl.value) return refreshTrend();
+  document.getElementById('race-list').innerHTML = '<div class="loading">日付を選択してください</div>';
 }
 
 // 単日モードは from=to として扱い、読み込み・会場抽出を期間モードと共通化する
@@ -1614,17 +1829,17 @@ function splitTrendParam(s) {
 }
 
 // 他タブのリンクから傾向タブを開く
-function showTrend(date, venue) {
-  document.getElementById('horse-detail').classList.remove('active');
-  document.getElementById('main-view').style.display = '';
+function showTrend(date, venue, { push = true } = {}) {
+  if (push) pushView({ trend: `${date}_${venue}` }, `?trend=${date}_${encodeURIComponent(venue)}`);
+  navSeq++;
+  showMainView();
   trendMode = 'day';
   document.getElementById('trend-mode').value = 'day';
   document.getElementById('trend-to-wrap').style.display = 'none';
   document.getElementById('trend-date-filter').value = toDateInput(date);
   trendVenue = venue || '';
-  history.pushState({ trend: `${date}_${venue}` }, '', `?trend=${date}_${encodeURIComponent(venue)}`);
-  switchTab('trend');
   window.scrollTo(0, 0);
+  return switchTab('trend');
 }
 
 // 日付＋会場から傾向へのリンクを作る。結果タブ・馬別結果リストは同一ページ遷移、
@@ -1851,7 +2066,14 @@ function renderTrend() {
 
 // === 馬詳細画面 ===
 
-async function showHorseDetail(name) {
+// 描画まで終えたら true、途中で別の画面へ移っていたら false を返す
+async function showHorseDetail(name, { push = true } = {}) {
+  if (push) {
+    if (currentHorse === name) return false;
+    pushView({ horse: name }, '?horse=' + encodeURIComponent(name));
+  }
+  const seq = ++navSeq;
+  currentHorse = name;
   const mainView = document.getElementById('main-view');
   const detailView = document.getElementById('horse-detail');
   const detailBody = document.getElementById('detail-body');
@@ -1862,39 +2084,49 @@ async function showHorseDetail(name) {
   detailView.classList.add('active');
   detailName.textContent = name;
   detailStats.textContent = '読み込み中...';
-  detailBody.innerHTML = '<div class="loading">全年データを読み込み中...</div>';
+  detailBody.innerHTML = '<div class="loading">読み込み中...</div>';
 
-  history.pushState({ horse: name }, '', '?horse=' + encodeURIComponent(name));
+  window.scrollTo(0, 0);
 
-  await loadAllYears();
-
-  const results = [];
-  for (const m of metaData) {
-    const races = yearCache[m.year] || [];
-    for (const race of races) {
-      for (const h of race[R.HORSES]) {
-        if (h[H.NAME] === name) {
-          results.push({ race, horse: h });
-          break;
-        }
-      }
+  let results;
+  try {
+    results = await loadHorseRuns(name);
+  } catch (e) {
+    if (seq === navSeq) {
+      detailStats.textContent = '';
+      detailBody.innerHTML = '<div class="no-results">読み込みエラー: ' + esc(e.message) + '</div>';
     }
+    return false;
   }
-
-  results.sort((a, b) => (a.race[R.DATE] || String(a.race[R.YEAR])).localeCompare(b.race[R.DATE] || String(b.race[R.YEAR])));
+  if (seq !== navSeq) return false;  // 読み込み中に戻るなどで別の画面へ移った
 
   if (results.length === 0) {
     detailStats.textContent = '該当レースなし';
     detailBody.innerHTML = '<div class="no-results">データが見つかりません</div>';
-    return;
+    return true;
   }
 
+  const groups = splitByBirth(results);
+  if (groups.length === 1) {
+    detailStats.textContent = horseStatsText(results);
+    detailBody.innerHTML = horseRunsHtml(results);
+  } else {
+    detailStats.textContent = `同じ名前の馬が${groups.length}頭います`;
+    detailBody.innerHTML = groups.map(([birth, list]) =>
+      `<div class="same-name">${birth ? birth + '年産' : '生年不明'}<span>${horseStatsText(list)}</span></div>` + horseRunsHtml(list)).join('');
+  }
+  return true;
+}
+
+function horseStatsText(results) {
   const abilities = results.filter(r => !r.horse[H.REF]).map(r => parseInt(r.horse[H.ABILITY])).filter(v => !isNaN(v));
   const maxAbility = abilities.length ? Math.max(...abilities) : '-';
   const avgAbility = abilities.length ? (abilities.reduce((a,b) => a + b, 0) / abilities.length).toFixed(1) : '-';
   const wins = results.filter(r => r.horse[H.RANK] === '1' || r.horse[H.RANK] === 1).length;
-  detailStats.textContent = `${results.length}戦${wins}勝 / 能力指数 最高${maxAbility} 平均${avgAbility}`;
+  return `${results.length}戦${wins}勝 / 能力指数 最高${maxAbility} 平均${avgAbility}`;
+}
 
+function horseRunsHtml(results) {
   let html = '<div class="table-wrap"><table class="horse-table">';
   html += '<tr><th>日付</th><th>場</th><th>距離</th><th>クラス</th><th>馬場</th><th>馬場差</th><th>斤量</th><th>番</th><th>人気</th><th>騎手</th><th>着</th><th>タイム</th><th>上り</th><th>通過</th><th>総合</th><th>上指</th><th>能力</th></tr>';
 
@@ -1925,67 +2157,200 @@ async function showHorseDetail(name) {
     html += '</tr>';
   }
 
-  html += '</table></div>';
-  detailBody.innerHTML = html;
-  window.scrollTo(0, 0);
+  return html + '</table></div>';
 }
 
-async function showRaceDetail(raceId) {
-  // 馬詳細を閉じる
-  document.getElementById('horse-detail').classList.remove('active');
-  document.getElementById('main-view').style.display = '';
-
-  // 結果タブに切り替え
-  switchTab('result');
-
+async function showRaceDetail(raceId, { push = true } = {}) {
+  if (push) {
+    if (!currentHorse && currentTab === 'result' && currentRace === raceId) return;
+    pushView({ race: raceId }, '?race=' + raceId);
+  }
+  const seq = ++navSeq;
+  showMainView();
+  switchTab('result');  // 結果タブに切り替え
+  window.scrollTo(0, 0);
+  const list = document.getElementById('race-list');
   const year = raceId.substring(0, 4);
-  const yearEl = document.getElementById('year-filter');
+  if (!yearCache[year]) list.innerHTML = '<div class="loading">読み込み中...</div>';
 
   try {
-    allRaces = await loadYear(year);
+    const races = await loadYear(year);
+    if (seq !== navSeq) return;
+    allRaces = races;
     currentYear = year;
-    yearEl.value = year;
-
-    // 該当レースを検索
-    const race = allRaces.find(r => r[R.ID] === raceId);
-    if (!race) {
-      document.getElementById('race-list').innerHTML = '<div class="no-results">レースが見つかりません</div>';
-      return;
-    }
-
-    filtered = [race];
-    showCount = 1;
-    render('', 0);
-
-    // 自動でopen
-    history.pushState({ race: raceId }, '', '?race=' + raceId);
-    setTimeout(() => {
-      const el = document.getElementById('race-' + raceId);
-      if (el) el.classList.add('open');
-    }, 50);
+    currentGeneration = '';
+    document.getElementById('year-filter').value = year;
+    document.getElementById('generation-filter').value = '';
+    buildSubFilters();
+    renderSingleRace(raceId);
+    openRaceCard(raceId);
   } catch (e) {
-    document.getElementById('race-list').innerHTML = '<div class="loading">読み込みエラー</div>';
+    if (seq === navSeq) list.innerHTML = '<div class="loading">読み込みエラー</div>';
   }
 }
 
-function closeHorseDetail() {
-  document.getElementById('horse-detail').classList.remove('active');
-  document.getElementById('main-view').style.display = '';
-  history.pushState({}, '', location.pathname);
+// 結果タブに1レースだけを出す
+function renderSingleRace(raceId) {
+  currentRace = raceId;
+  const race = allRaces.find(r => r[R.ID] === raceId);
+  if (!race) {
+    filtered = [];
+    document.getElementById('stats').textContent = '';
+    document.getElementById('race-list').innerHTML = '<div class="no-results">レースが見つかりません</div>';
+    return;
+  }
+  filtered = [race];
+  showCount = 1;
+  render('', 0);
 }
 
-// ブラウザ戻るボタン対応
-window.addEventListener('popstate', (e) => {
-  if (e.state && e.state.horse) {
-    showHorseDetail(e.state.horse);
-  } else if (e.state && e.state.race) {
-    showRaceDetail(e.state.race);
-  } else if (e.state && e.state.trend) {
-    const [d, v] = splitTrendParam(e.state.trend);
-    if (d) showTrend(d, v);
-  } else {
-    document.getElementById('horse-detail').classList.remove('active');
-    document.getElementById('main-view').style.display = '';
+function openRaceCard(raceId, allYears) {
+  const el = document.getElementById('race-' + raceId);
+  if (!el) return;
+  el.classList.add('open');
+  return showAfterRuns(raceId, allYears);
+}
+
+function showMainView() {
+  currentHorse = null;
+  document.getElementById('horse-detail').classList.remove('active');
+  document.getElementById('main-view').style.display = '';
+}
+
+// 画面の「戻る」ボタン。ブラウザの「戻る」と同じ動きにする
+function closeHorseDetail() {
+  if (viewDepth > 0) { history.back(); return; }
+  // 馬詳細のURLを直接開いた場合は、戻る先が無いので一覧を出す
+  navSeq++;
+  showMainView();
+  history.replaceState({ depth: 0 }, '', location.pathname);
+  switchTab(currentTab);
+}
+
+// === 画面の移動と「戻る」 ===
+// 馬詳細・レース・傾向へ移るときだけ履歴を1つ積む。積む前に今の画面の状態（タブ・絞り込み・
+// 開いているレース・スクロール位置）を控え、戻る／進むではその控えから復元する。
+// 復元中は履歴を積まないこと（積むと、戻っても同じ画面から抜けられなくなる）。
+let viewDepth = (history.state && history.state.depth) || 0;  // このサイト内で何画面目か。0 は最初の画面
+let navSeq = 0;              // 画面を移るたびに増やす。読み込みを待つ間に移動したかの判定用
+const viewStates = new Map(); // viewDepth → 控え（history.state にも入れる。再読み込み後はそちらを使う）
+// 差し込み機能（private_viewer/）が自分のタブの状態を控えるための登録口。名前 → { save, restore }
+const extraViewState = {};
+history.scrollRestoration = 'manual';
+
+const filterInputs = () => document.querySelectorAll('.filters input[id], .filters select[id]');
+const viewRoot = () => document.getElementById(currentHorse ? 'detail-body' : 'race-list');
+
+function captureView() {
+  const lefts = [];  // 表の横スクロール位置
+  viewRoot().querySelectorAll('.table-wrap').forEach((el, i) => { if (el.scrollLeft) lefts.push([i, el.scrollLeft]); });
+  return {
+    depth: viewDepth,
+    horse: currentHorse,
+    tab: currentTab,
+    race: currentRace,
+    year: currentYear,
+    generation: currentGeneration,
+    inputs: Object.fromEntries([...filterInputs()].map(el => [el.id, el.value])),
+    showCount,
+    open: [...document.querySelectorAll('#race-list .race-card.open[id^="race-"]')]
+      .map(el => [el.id.slice(5), el.dataset.after === 'all']),
+    shutuba: {
+      venue: selectedShutubaVenue, race: selectedShutubaRace, sort: shutubaSortMode,
+      max: shutubaFilterMaxAbility, avg: shutubaFilterAvgAbility, mode: shutubaFilterMode,
+      mochiDist: shutubaMochiDist, mochiVenue: shutubaMochiVenue, baba: shutubaBabaSort,
+    },
+    trend: { mode: trendMode, venue: trendVenue },
+    extra: Object.fromEntries(Object.entries(extraViewState).map(([k, v]) => [k, v.save()])),
+    lefts,
+    y: window.scrollY,
+  };
+}
+
+function pushView(target, url) {
+  const state = captureView();
+  viewStates.set(viewDepth, state);
+  history.replaceState(state, '');
+  viewDepth++;
+  for (const d of [...viewStates.keys()]) if (d >= viewDepth) viewStates.delete(d);
+  history.pushState({ depth: viewDepth, target }, '', url);
+}
+
+// 履歴を積まずに、行き先（馬・レース・傾向）を開く
+function openTarget(target) {
+  if (target.horse) return showHorseDetail(target.horse, { push: false });
+  if (target.race) return showRaceDetail(target.race, { push: false });
+  const [d, v] = splitTrendParam(target.trend);
+  if (d) return showTrend(d, v, { push: false });
+}
+
+function setFilterInputs(values) {
+  for (const el of filterInputs()) if (el.id in values) el.value = values[el.id];
+}
+
+async function restoreView(s) {
+  if (s.horse) {
+    if (await showHorseDetail(s.horse, { push: false })) restoreScroll(s);
+    return;
+  }
+  const seq = ++navSeq;
+  showMainView();
+
+  // 結果タブの元データと絞り込み（他のタブを見ていた場合も、結果タブに戻ったときのために揃える）
+  currentRace = null;
+  currentYear = s.year;
+  currentGeneration = s.generation;
+  if (s.generation) allRaces = await loadGeneration(s.generation);
+  else allRaces = s.year ? await loadYear(s.year) : [];
+  if (seq !== navSeq) return;
+  buildSubFilters();
+  setFilterInputs(s.inputs);
+  trendMode = s.trend.mode;
+  trendVenue = s.trend.venue;
+  document.getElementById('trend-to-wrap').style.display = trendMode === 'range' ? 'inline-flex' : 'none';
+  for (const [k, v] of Object.entries(s.extra)) if (extraViewState[k]) extraViewState[k].restore(v);
+
+  await switchTab(s.tab);
+  if (seq !== navSeq) return;
+  if (s.tab === 'result') {
+    if (s.race) {
+      renderSingleRace(s.race);
+    } else if (s.showCount > showCount && filtered.length > showCount) {
+      showCount = s.showCount;
+      render(document.getElementById('horse-search').value.trim(), parseInt(document.getElementById('idx-min').value) || 0);
+    }
+    await Promise.all(s.open.map(([id, all]) => openRaceCard(id, all)));
+  } else if (s.tab === 'shutuba') {
+    setFilterInputs(s.inputs);  // 初回の読み込みで日付が既定値に戻るため
+    await onShutubaDateChange();
+    if (seq !== navSeq) return;
+    const v = s.shutuba;
+    selectedShutubaVenue = v.venue; selectedShutubaRace = v.race; shutubaSortMode = v.sort;
+    shutubaFilterMaxAbility = v.max; shutubaFilterAvgAbility = v.avg; shutubaFilterMode = v.mode;
+    shutubaMochiDist = v.mochiDist; shutubaMochiVenue = v.mochiVenue; shutubaBabaSort = v.baba;
+    if (shutubaData.length) renderShutuba();
+  }
+  if (seq === navSeq) restoreScroll(s);
+}
+
+function restoreScroll(s) {
+  const wraps = viewRoot().querySelectorAll('.table-wrap');
+  for (const [i, left] of s.lefts) if (wraps[i]) wraps[i].scrollLeft = left;
+  window.scrollTo(0, s.y);
+}
+
+// ブラウザの戻る／進む
+window.addEventListener('popstate', async (e) => {
+  viewStates.set(viewDepth, captureView());  // この時点の画面はまだ移動前のもの。「進む」で戻ってこられるように控える
+  const state = e.state || {};
+  viewDepth = state.depth || 0;
+  const saved = viewStates.get(viewDepth) || state;
+  try {
+    if (saved.inputs) await restoreView(saved);
+    else if (saved.target) await openTarget(saved.target);
+    else { navSeq++; showMainView(); }
+  } catch (err) {
+    document.getElementById('race-list').innerHTML = '<div class="loading">読み込みエラー: ' + esc(err.message) + '</div>';
   }
 });
 
@@ -2055,14 +2420,10 @@ fetch('meta.json')
     const horseName = params.get('horse');
     const raceId = params.get('race');
     const trendParam = params.get('trend');
-    if (horseName) {
-      showHorseDetail(horseName);
-    } else if (raceId) {
-      showRaceDetail(raceId);
-    } else if (trendParam) {
-      const [d, v] = splitTrendParam(trendParam);
-      if (d) showTrend(d, v);
-    }
+    // URLで開いた画面は最初の画面なので、履歴は積まない
+    const target = horseName ? { horse: horseName } : raceId ? { race: raceId } : trendParam ? { trend: trendParam } : null;
+    history.replaceState({ depth: viewDepth, target }, '');
+    if (target) openTarget(target);
   })
   .catch(e => {
     document.getElementById('loading').textContent = '読み込みエラー: ' + e.message;
